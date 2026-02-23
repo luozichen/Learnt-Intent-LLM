@@ -48,7 +48,12 @@ def main():
     # 1. Initialize Model
     model, config = get_model(args.variant, args.scale)
     model.to(DEVICE)
-    print(f"Initialized {args.variant} ({args.scale} scale) | Steps: {args.steps}")
+    
+    # 1.5 PyTorch 2.x Compilation
+    # Fusing operations to drastically speed up execution iterations
+    print(f"Compiling model {args.variant} ({args.scale} scale)...")
+    model = torch.compile(model)
+    print(f"Initialized & Compiled Model | Steps: {args.steps}")
     
     # 2. Setup Optimizers
     muon_params = []

@@ -22,7 +22,7 @@ class TurboSampler:
         ix = torch.randint(len(data) - self.seq_len, (self.batch_size,))
         x = torch.stack([torch.from_numpy((data[i:i+self.seq_len]).astype(np.int64)) for i in ix])
         y = torch.stack([torch.from_numpy((data[i+1:i+1+self.seq_len]).astype(np.int64)) for i in ix])
-        return x.to(self.device), y.to(self.device)
+        return x.to(self.device, non_blocking=True), y.to(self.device, non_blocking=True)
 
 def get_participation_ratio(x):
     """
