@@ -1,12 +1,13 @@
 # Learnt-Intent-LLM: Researching Dimensional Diversity in SLMs
 
-This repository contains the official implementation of the **Learnt Intent** architecture, designed to enhance the dimensional throughput and reasoning capabilities of Small Language Models (SLMs).
+This repository contains the official implementation of the **Learnt Intent** architecture, designed to prove three key architectural advantages for Small Language Models (SLMs):
 
-## 🔬 Research Objective
-We hypothesize that the combination of **Learnt Intent Gating** and **Stabilized Orthogonal Optimization (Muon)** creates a synergistic "Diversity Engine" that prevents the dimensional collapse common in standard Transformer SLMs.
+1.  **Learnt Intent Superiority**: Dedicated intent gating ($I$ projection) provides higher reasoning capacity than standard or calculated gating.
+2.  **Convolutional Advantage**: Locally-aware attention via depthwise convolutions significantly improves information retrieval and stability.
+3.  **Progressive Efficacy**: Dynamic kernel growth ($k=1 \to 21$) builds more robust abstractions than static fixed-kernel architectures.
 
 ## 🧪 The 6-Model Ablation Matrix
-To validate the architecture, we conduct a systematic study across 6 variants at 25M and 100M parameter scales:
+We conduct a systematic study across 6 variants at 25M and 100M parameter scales, trained on **FineWeb-Wiki** with a **16k vocabulary** (tok6):
 
 1.  **Baseline**: Standard Transformer (Muon).
 2.  **Qwen-Style**: Calculated Gating (Q-derived).
