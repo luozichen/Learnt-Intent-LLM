@@ -1,0 +1,34 @@
+# 1. Massive Data Files (Do NOT upload)
+data/fineweb-edu/
+*.parquet
+*.npy
+*.bin
+
+# 2. Model Checkpoints & Weights
+checkpoints/
+*.pt
+*.pth
+*.safetensors
+
+# 3. Training Logs & Telemetry
+logs/
+wandb/
+runs/
+*.log
+
+# 4. Python Caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# 5. Environments & Secrets
+.env
+venv/
+env/
+.venv/
+
+# 6. IDE / OS Junk
+.vscode/
+.idea/
+.DS_Store
