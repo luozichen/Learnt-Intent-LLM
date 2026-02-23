@@ -1,0 +1,35 @@
+# Repository Configuration for Learnt Intent Research
+
+CONFIG_25M = {
+    'd_model': 384,
+    'n_head': 6,
+    'n_layers': 8,
+    'd_ff': 1536,
+    'vocab_size': 16384,
+    'block_size': 256,
+    'batch_size': 64,
+    'muon_lr': 0.005,
+    'adam_lr': 0.00015,
+}
+
+CONFIG_100M = {
+    'd_model': 768,
+    'n_head': 12,
+    'n_layers': 12,
+    'd_ff': 3072,
+    'vocab_size': 16384,
+    'block_size': 256,
+    'batch_size': 128,
+    'muon_lr': 0.002,
+    'adam_lr': 0.0001,
+}
+
+# The 6 Ablation Variants
+MODEL_VARIANTS = {
+    "1_baseline": {"use_intent": False, "use_conv": False, "progressive": False},
+    "2_qwen_style": {"use_intent": "calculated", "use_conv": False, "progressive": False},
+    "3_learnt_intent": {"use_intent": True, "use_conv": False, "progressive": False},
+    "4_spatial_base": {"use_intent": False, "use_conv": True, "conv_k": 21, "mlp_k": 21, "progressive": False},
+    "5_core_synergy": {"use_intent": True, "use_conv": True, "conv_k": 21, "mlp_k": 21, "progressive": False},
+    "6_full_sota": {"use_intent": True, "use_conv": True, "conv_k": 1, "mlp_k": 1, "progressive": True},
+}

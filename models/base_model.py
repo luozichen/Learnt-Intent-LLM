@@ -1,0 +1,204 @@
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+class RMSNorm(nn.Module):
+    def __init__(self, dim, eps=1e-6):
+        super().__init__()
+        self.eps = eps
+        self.weight = nn.Parameter(torch.ones(dim))
+    def forward(self, x):
+        return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps) * self.weight
+
+def apply_rotary_emb(x, freqs_cos, freqs_sin):
+    d = x.shape[-1]
+    x_even, x_odd = x[..., :d:2], x[..., 1:d:2]
+    cos = freqs_cos[:x.shape[1]].view(1, x.shape[1], 1, -1)
+    sin = freqs_sin[:x.shape[1]].view(1, x.shape[1], 1, -1)
+    return torch.cat([x_even * cos - x_odd * sin, x_even * sin + x_odd * cos], dim=-1)
+
+class ModularAttention(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.n_head = config['n_head']
+        self.head_dim = config['d_model'] // config['n_head']
+        d_model = config['d_model']
+        
+        # Ablation Flags
+        self.use_intent = config.get('use_intent', True)
+        self.use_conv = config.get('use_conv', True)
+        self.k = config.get('conv_k', 1)
+
+        # Projections
+        if self.use_intent == "calculated":
+            self.c_attn = nn.Linear(d_model, 3 * d_model, bias=False)
+            self.gate_proj = nn.Linear(self.head_dim, self.head_dim, bias=False)
+        else:
+            n_proj = 4 if self.use_intent else 3
+            self.c_attn = nn.Linear(d_model, n_proj * d_model, bias=False)
+        
+        if self.use_conv:
+            self.conv_q = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
+            self.conv_k = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
+            self.conv_v = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
+            if self.use_intent is True:
+                self.conv_i = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
+
+        self.q_norm = RMSNorm(self.head_dim)
+        self.k_norm = RMSNorm(self.head_dim)
+        self.c_proj = nn.Linear(d_model, d_model, bias=False)
+
+    def forward(self, x, freqs_cos, freqs_sin):
+        B, T, C = x.shape
+        proj_out = self.c_attn(x)
+        
+        if self.use_intent == "calculated":
+            q, k, v = proj_out.split(C, dim=2)
+            # Intent is derived from Q (Calculated/Qwen-style)
+            # Reshape Q locally for intent calc
+            q_temp = q.view(B, T, self.n_head, self.head_dim)
+            intent = self.gate_proj(q_temp).view(B, T, C)
+        elif self.use_intent is True:
+            q, k, v, intent = proj_out.split(C, dim=2)
+        else:
+            q, k, v = proj_out.split(C, dim=2)
+            intent = None
+
+        if self.use_conv:
+            pad = self.k - 1
+            q = self.conv_q(F.pad(q.transpose(1, 2), (pad, 0))).transpose(1, 2)
+            k = self.conv_k(F.pad(k.transpose(1, 2), (pad, 0))).transpose(1, 2)
+            v = self.conv_v(F.pad(v.transpose(1, 2), (pad, 0))).transpose(1, 2)
+            if self.use_intent is True:
+                intent = self.conv_i(F.pad(intent.transpose(1, 2), (pad, 0))).transpose(1, 2)
+
+        # Standard Attention Operations
+        q = q.view(B, T, self.n_head, self.head_dim)
+        k = k.view(B, T, self.n_head, self.head_dim)
+        v = v.view(B, T, self.n_head, self.head_dim)
+        
+        q, k = self.q_norm(q), self.k_norm(k)
+        q = apply_rotary_emb(q, freqs_cos, freqs_sin)
+        k = apply_rotary_emb(k, freqs_cos, freqs_sin)
+        
+        q, k, v = q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
+        
+        attn_out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        
+        # Gating Logic
+        if self.use_intent:
+            intent = intent.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
+            y = torch.sigmoid(intent) * attn_out
+        else:
+            y = attn_out
+            
+        y = y.transpose(1, 2).contiguous().view(B, T, C)
+        return self.c_proj(y)
+
+class ModularMLP(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        d_model = config['d_model']
+        d_ff = config['d_ff']
+        self.use_conv = config.get('use_conv', True)
+        self.k = config.get('mlp_k', 1)
+        
+        if self.use_conv:
+            self.conv_gate = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
+            self.c_gate_proj = nn.Linear(d_model, d_ff, bias=False)
+        else:
+            self.w_gate = nn.Linear(d_model, d_ff, bias=False)
+            
+        self.w1 = nn.Linear(d_model, d_ff, bias=False)
+        self.w2 = nn.Linear(d_ff, d_model, bias=False)
+
+    def forward(self, x):
+        if self.use_conv:
+            pad = self.k - 1
+            c = self.conv_gate(F.pad(x.transpose(1, 2), (pad, 0))).transpose(1, 2)
+            gate = F.silu(self.c_gate_proj(c))
+        else:
+            gate = F.silu(self.w_gate(x))
+            
+        return self.w2(gate * self.w1(x))
+
+class Block(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.ln1 = RMSNorm(config['d_model'])
+        self.attn = ModularAttention(config)
+        self.ln2 = RMSNorm(config['d_model'])
+        self.mlp = ModularMLP(config)
+        
+    def forward(self, x, f_cos, f_sin):
+        x = x + self.attn(self.ln1(x), f_cos, f_sin)
+        x = x + self.mlp(self.ln2(x))
+        return x
+
+class LearntIntentModel(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        self.token_emb = nn.Embedding(config['vocab_size'], config['d_model'])
+        self.blocks = nn.ModuleList([Block(config) for _ in range(config['n_layers'])])
+        self.ln_f = RMSNorm(config['d_model'])
+        self.head = nn.Linear(config['d_model'], config['vocab_size'], bias=False)
+        
+        # Weight tying
+        self.token_emb.weight = self.head.weight
+        
+        # RoPE Pre-computation
+        dim = config['d_model'] // config['n_head']
+        inv_freq = 1.0 / (10000.0 ** (torch.arange(0, dim, 2).float() / dim))
+        t = torch.arange(config['block_size']).float()
+        freqs = torch.outer(t, inv_freq)
+        self.register_buffer("freqs_cos", torch.cos(freqs))
+        self.register_buffer("freqs_sin", torch.sin(freqs))
+
+    def forward(self, idx, targets=None):
+        x = self.token_emb(idx)
+        for block in self.blocks:
+            x = block(x, self.freqs_cos, self.freqs_sin)
+        
+        logits = self.head(self.ln_f(x))
+        
+        loss = None
+        if targets is not None:
+            loss = F.cross_entropy(logits.view(-1, self.config['vocab_size']), targets.view(-1))
+            
+        return logits, loss
+
+    def set_kernel_size(self, k):
+        """
+        Dynamically update kernel sizes for progressive growth.
+        """
+        for block in self.blocks:
+            if hasattr(block.attn, 'conv_q'):
+                device = block.attn.conv_q.weight.device
+                d_model = self.config['d_model']
+                pad = k - block.attn.k
+                
+                # Update Attention Convs
+                conv_names = ['conv_q', 'conv_k', 'conv_v']
+                if block.attn.use_intent is True: conv_names.append('conv_i')
+                
+                for name in conv_names:
+                    old_conv = getattr(block.attn, name)
+                    new_conv = nn.Conv1d(d_model, d_model, kernel_size=k, groups=d_model, bias=False).to(device)
+                    new_conv.weight.data.zero_()
+                    new_conv.weight.data[:, :, pad:] = old_conv.weight.data
+                    setattr(block.attn, name, new_conv)
+                block.attn.k = k
+                
+            if hasattr(block.mlp, 'conv_gate'):
+                device = block.mlp.conv_gate.weight.device
+                d_model = self.config['d_model']
+                d_ff = self.config['d_ff']
+                pad = k - block.mlp.k
+                
+                old_conv = block.mlp.conv_gate
+                new_conv = nn.Conv1d(d_model, d_model, kernel_size=k, groups=d_model, bias=False).to(device)
+                new_conv.weight.data.zero_()
+                new_conv.weight.data[:, :, pad:] = old_conv.weight.data
+                block.mlp.conv_gate = new_conv
+                block.mlp.k = k
