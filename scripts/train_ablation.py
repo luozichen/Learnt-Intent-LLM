@@ -6,6 +6,7 @@ from torch.cuda.amp import autocast, GradScaler
 from tqdm import tqdm
 import argparse
 import math
+import wandb
 
 # Project Imports
 sys.path.append(os.getcwd())
@@ -31,6 +32,16 @@ def main():
     parser.add_argument("--data", type=str, required=True)
     parser.add_argument("--steps", type=int, default=30000)
     args = parser.parse_args()
+
+    # Remote Paratera Paths for FineWeb-Edu 10BT
+    REMOTE_DATA_PATH = "/data/Learnt-Intent-LLM/data/fineweb-edu/shard_0.npy"
+    if args.data and args.data != REMOTE_DATA_PATH:
+        print(f"Warning: Overriding provided --data with hardcoded remote path: {REMOTE_DATA_PATH}")
+
+    # Set hardcoded data path
+    args.data = REMOTE_DATA_PATH
+
+    wandb.init(project="Learnt-Intent-LLM", name=f"{args.variant}_{args.scale}", config=vars(args))
 
     DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
     
@@ -115,6 +126,21 @@ def main():
         # Periodic Eval & PR Logging
         if (step + 1) % 500 == 0:
             model.eval()
+            
+            # Setup PR Hook for middle layer
+            mid_layer_idx = config['n_layers'] // 2
+            captured_activations = {}
+            
+            def get_activation(name):
+                def hook(model, input, output):
+                    # Capture and detach to prevent memory leak
+                    captured_activations[name] = output.detach()
+                return hook
+                
+            # Register the hook
+            target_layer = model.blocks[mid_layer_idx]
+            handle = target_layer.register_forward_hook(get_activation('mid_layer'))
+            
             with torch.no_grad():
                 # Eval Loss
                 v_iters = 50
@@ -125,17 +151,32 @@ def main():
                     vl[vi] = vloss.item()
                 val_loss = vl.mean().item()
                 
-                # PR Audit (Layer 4/Middle layer residual)
-                mid_layer = config['n_layers'] // 2
+                # PR Audit Validation Batch
                 x_sample, _ = sampler.get_batch('val')
-                # Simple forward to get middle state (not implemented hook-free yet, 
-                # but for the paper we'll add formal hooks)
-                # For now just log loss
+                _ = model(x_sample)
                 
-                msg = f"Step {step+1}: Val Loss {val_loss:.4f}"
+                # Extract and reshape activations for PR: [B, T, D] -> [B*T, D]
+                mid_act = captured_activations['mid_layer']
+                B, T, D = mid_act.shape
+                mid_act_flat = mid_act.view(B * T, D)
+                
+                pr_value = get_participation_ratio(mid_act_flat)
+                
+                msg = f"Step {step+1}: Val Loss {val_loss:.4f} | PR: {pr_value:.4f}"
                 tqdm.write(msg)
                 with open(log_file, "a") as f:
                     f.write(msg + "\n")
+                    
+                wandb.log({
+                    "step": step + 1,
+                    "val_loss": val_loss,
+                    "mid_layer_pr": pr_value,
+                    "learning_rate_muon": optimizer_muon.param_groups[0]['lr']
+                })
+                
+            # Remove hook to prevent memory leaks during training
+            handle.remove()
+            captured_activations.clear()
             model.train()
 
     # Save Final

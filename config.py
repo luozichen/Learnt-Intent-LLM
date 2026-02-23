@@ -1,11 +1,11 @@
 # Repository Configuration for Learnt Intent Research
 
 CONFIG_25M = {
-    'd_model': 384,
-    'n_head': 6,
+    'd_model': 512,
+    'n_head': 8,
     'n_layers': 8,
-    'd_ff': 1536,
-    'vocab_size': 16384,
+    'd_ff': 1536,  # This will be dynamically adjusted per variant
+    'vocab_size': 50257, # Standard GPT-2 tokenizer
     'block_size': 256,
     'batch_size': 64,
     'muon_lr': 0.005,

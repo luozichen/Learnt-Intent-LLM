@@ -123,8 +123,57 @@ class ModularMLP(nn.Module):
         return self.w2(gate * self.w1(x))
 
 class Block(nn.Module):
-    def __init__(self, config):
+    def __init__(self, config_original):
         super().__init__()
+        # We need to compute the exact number of parameters added by the experimental features
+        # and subtract that from the MLP hidden dimension (d_ff) to keep the total block 
+        # parameters constant.
+        
+        config = config_original.copy()
+        d_model = config['d_model']
+        base_d_ff = config['d_ff']
+        use_intent = config.get('use_intent', False)
+        use_conv = config.get('use_conv', False)
+        conv_k = config.get('conv_k', 1)
+        mlp_k = config.get('mlp_k', 1)
+        head_dim = d_model // config['n_head']
+        
+        # Calculate added parameters
+        added_params = 0
+        
+        # 1. Intent Projection params
+        if use_intent == "calculated":
+            added_params += head_dim * head_dim # gate_proj
+        elif use_intent is True:
+            added_params += d_model * d_model # extra d_model in c_attn
+
+        # 2. Convolution params
+        if use_conv:
+            added_params += d_model * conv_k # conv_q
+            added_params += d_model * conv_k # conv_k
+            added_params += d_model * conv_k # conv_v
+            if use_intent is True:
+                added_params += d_model * conv_k # conv_i
+            
+            added_params += d_model * mlp_k # conv_gate in MLP
+            
+        # 3. Adjust d_ff
+        # The base MLP has parameters for w_gate (d_model * d_ff), w1 (d_model * d_ff), and w2 (d_ff * d_model).
+        # When use_conv is true, w_gate is effectively replaced by a Conv1d and c_gate_proj.
+        # Let's see the MLP parameter cost depending on use_conv:
+        # If use_conv == False: MLP params = 3 * d_model * d_ff
+        # If use_conv == True: MLP params = d_model * mlp_k (counted above) + d_model * d_ff (c_gate_proj) + 2 * d_model * d_ff (w1, w2) = 3 * d_model * d_ff + d_model * mlp_k
+        # 
+        # So we just subtract the extra params from the baseline 3 * d_model * d_ff
+        # Target MLP params = 3 * d_model * base_d_ff - added_params
+        # Target d_ff = Target MLP params / (3 * d_model)
+        
+        target_mlp_params = 3 * d_model * base_d_ff - added_params
+        # Calculate the new d_ff, ensuring it's an integer
+        adjusted_d_ff = max(1, target_mlp_params // (3 * d_model))
+        
+        config['d_ff'] = adjusted_d_ff
+        
         self.ln1 = RMSNorm(config['d_model'])
         self.attn = ModularAttention(config)
         self.ln2 = RMSNorm(config['d_model'])
