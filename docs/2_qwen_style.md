@@ -9,7 +9,7 @@ This model introduces the concept of attention gating, but strictly adheres to t
 *   **Attention Mechanism**: Gated Multi-Head Attention.
     *   The primary c_attn mathematically remains $3 \times D_{model}$ (producing Q, K, V).
     *   **The Calculated Gate**: A secondary linear projection `gate_proj` maps the head dimension to itself (`head_dim -> head_dim`). This projection operates *upon* the reshaped $Q$ tensor to produce the Intent gate.
-    *   **Gating Equation**: $Y = \sigma(\text{Intent}) \odot \text{Attention}(Q, K, V)$
+    *   **Gating Equation**: $Y = \text{SiLU}(\text{Intent}) \odot \text{Attention}(Q, K, V)$
 *   **Feed Forward Network (MLP)**: SwiGLU gating.
     *   Hidden Dimension ($D_{ff}$): Dynamically reduced from 1536 to perfectly account for the added weight cost of the `gate_proj` matrix ($\approx 4096$ parameters per layer), maintaining the strict iso-parameter rule.
 

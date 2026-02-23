@@ -86,7 +86,10 @@ class ModularAttention(nn.Module):
         attn_out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
         
         # Gating Logic
-        if self.use_intent:
+        if self.use_intent == "calculated":
+            intent = intent.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
+            y = F.silu(intent) * attn_out
+        elif self.use_intent is True:
             intent = intent.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
             y = torch.sigmoid(intent) * attn_out
         else:
