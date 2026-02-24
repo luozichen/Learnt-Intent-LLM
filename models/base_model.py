@@ -26,9 +26,13 @@ class ProgressiveConv1d(nn.Module):
         # Identity initialization (last weight is 1.0)
         nn.init.zeros_(self.conv.weight)
         self.conv.weight.data[:, :, -1] = 1.0
+        # Freeze until growth starts (to match baseline behavior)
+        self.conv.weight.requires_grad = False
 
     def set_k(self, new_k):
         self.current_k = min(new_k, self.max_k)
+        if self.current_k > 1:
+            self.conv.weight.requires_grad = True
 
     def forward(self, x):
         # Create a binary mask [out_channels, in_channels/groups, kernel_size]
@@ -198,13 +202,16 @@ class Block(nn.Module):
 
         # 2. Convolution params
         if use_conv:
-            added_params += d_model * conv_k # conv_q
-            added_params += d_model * conv_k # conv_k
-            added_params += d_model * conv_k # conv_v
-            if use_intent is True:
-                added_params += d_model * conv_k # conv_i
+            effective_k = 21 if config.get('progressive', False) else conv_k
+            effective_mlp_k = 21 if config.get('progressive', False) else mlp_k
             
-            added_params += d_model * mlp_k # conv_gate in MLP
+            added_params += d_model * effective_k # conv_q
+            added_params += d_model * effective_k # conv_k
+            added_params += d_model * effective_k # conv_v
+            if use_intent is True:
+                added_params += d_model * effective_k # conv_i
+            
+            added_params += d_model * effective_mlp_k # conv_gate in MLP
             
         # 3. Adjust d_ff
         # The base MLP has parameters for w_gate (d_model * d_ff), w1 (d_model * d_ff), and w2 (d_ff * d_model).
