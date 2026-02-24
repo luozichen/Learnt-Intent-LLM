@@ -1,4 +1,5 @@
 import os
+os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 import sys
 import torch
 import torch.nn as nn
@@ -95,6 +96,7 @@ def main():
                 print(f"\n[Growth] Step {step}: Growing kernel size {current_k} -> {target_k}")
                 model.set_kernel_size(target_k)
                 current_k = target_k
+                torch.cuda.empty_cache() # Clear old compiled graphs
         # Cosine Learning Rate Decay
         progress = step / args.steps
         lr_mult = 0.5 * (1.0 + math.cos(math.pi * progress))
@@ -105,7 +107,7 @@ def main():
         # Batch
         x, y = sampler.get_batch('train')
         
-        with autocast():
+        with torch.amp.autocast('cuda'):
             logits, loss = model(x, y)
             
         optimizer_muon.zero_grad()
