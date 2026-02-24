@@ -94,13 +94,6 @@ def main():
                 print(f"\n[Growth] Step {step}: Growing kernel size {current_k} -> {target_k}")
                 model.set_kernel_size(target_k)
                 current_k = target_k
-                # Reset Muon for new parameters
-                muon_params = []
-                for name, p in model.named_parameters():
-                    if p.ndim == 2 and "token_emb" not in name and "head" not in name:
-                        muon_params.append(p)
-                optimizer_muon = Muon(muon_params, lr=config['muon_lr'])
-
         # Cosine Learning Rate Decay
         progress = step / args.steps
         lr_mult = 0.5 * (1.0 + math.cos(math.pi * progress))

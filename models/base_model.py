@@ -17,6 +17,31 @@ def apply_rotary_emb(x, freqs_cos, freqs_sin):
     sin = freqs_sin[:x.shape[1]].view(1, x.shape[1], 1, -1)
     return torch.cat([x_even * cos - x_odd * sin, x_even * sin + x_odd * cos], dim=-1)
 
+class ProgressiveConv1d(nn.Module):
+    def __init__(self, d_model, max_k=21):
+        super().__init__()
+        self.max_k = max_k
+        self.current_k = 1
+        self.conv = nn.Conv1d(d_model, d_model, kernel_size=max_k, groups=d_model, bias=False)
+        # Identity initialization (last weight is 1.0)
+        nn.init.zeros_(self.conv.weight)
+        self.conv.weight.data[:, :, -1] = 1.0
+
+    def set_k(self, new_k):
+        self.current_k = min(new_k, self.max_k)
+
+    def forward(self, x):
+        # Create a binary mask [out_channels, in_channels/groups, kernel_size]
+        mask = torch.zeros_like(self.conv.weight)
+        mask[:, :, -self.current_k:] = 1.0
+        
+        # Apply mask to weight for fixed-size convolution
+        effective_weight = self.conv.weight * mask
+        
+        # Apply causal padding for the maximum kernel size
+        x = F.pad(x, (self.max_k - 1, 0))
+        return F.conv1d(x, effective_weight, groups=x.size(1))
+
 class ModularAttention(nn.Module):
     def __init__(self, config):
         super().__init__()
@@ -28,6 +53,7 @@ class ModularAttention(nn.Module):
         self.use_intent = config.get('use_intent', True)
         self.use_conv = config.get('use_conv', True)
         self.k = config.get('conv_k', 1)
+        self.progressive = config.get('progressive', False)
 
         # Projections
         if self.use_intent == "calculated":
@@ -38,11 +64,18 @@ class ModularAttention(nn.Module):
             self.c_attn = nn.Linear(d_model, n_proj * d_model, bias=False)
         
         if self.use_conv:
-            self.conv_q = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
-            self.conv_k = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
-            self.conv_v = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
-            if self.use_intent is True:
-                self.conv_i = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
+            if self.progressive:
+                self.conv_q = ProgressiveConv1d(d_model, max_k=21)
+                self.conv_k = ProgressiveConv1d(d_model, max_k=21)
+                self.conv_v = ProgressiveConv1d(d_model, max_k=21)
+                if self.use_intent is True:
+                    self.conv_i = ProgressiveConv1d(d_model, max_k=21)
+            else:
+                self.conv_q = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
+                self.conv_k = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
+                self.conv_v = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
+                if self.use_intent is True:
+                    self.conv_i = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
 
         self.q_norm = RMSNorm(self.head_dim)
         self.k_norm = RMSNorm(self.head_dim)
@@ -54,8 +87,6 @@ class ModularAttention(nn.Module):
         
         if self.use_intent == "calculated":
             q, k, v = proj_out.split(C, dim=2)
-            # Intent is derived from Q (Calculated/Qwen-style)
-            # Reshape Q locally for intent calc
             q_temp = q.view(B, T, self.n_head, self.head_dim)
             intent = self.gate_proj(q_temp).view(B, T, C)
         elif self.use_intent is True:
@@ -65,12 +96,20 @@ class ModularAttention(nn.Module):
             intent = None
 
         if self.use_conv:
-            pad = self.k - 1
-            q = self.conv_q(F.pad(q.transpose(1, 2), (pad, 0))).transpose(1, 2)
-            k = self.conv_k(F.pad(k.transpose(1, 2), (pad, 0))).transpose(1, 2)
-            v = self.conv_v(F.pad(v.transpose(1, 2), (pad, 0))).transpose(1, 2)
-            if self.use_intent is True:
-                intent = self.conv_i(F.pad(intent.transpose(1, 2), (pad, 0))).transpose(1, 2)
+            if self.progressive:
+                # ProgressiveConv1d handles padding internally
+                q = self.conv_q(q.transpose(1, 2)).transpose(1, 2)
+                k = self.conv_k(k.transpose(1, 2)).transpose(1, 2)
+                v = self.conv_v(v.transpose(1, 2)).transpose(1, 2)
+                if self.use_intent is True:
+                    intent = self.conv_i(intent.transpose(1, 2)).transpose(1, 2)
+            else:
+                pad = self.k - 1
+                q = self.conv_q(F.pad(q.transpose(1, 2), (pad, 0))).transpose(1, 2)
+                k = self.conv_k(F.pad(k.transpose(1, 2), (pad, 0))).transpose(1, 2)
+                v = self.conv_v(F.pad(v_raw.transpose(1, 2), (pad, 0))).transpose(1, 2)
+                if self.use_intent is True:
+                    intent = self.conv_i(F.pad(intent.transpose(1, 2), (pad, 0))).transpose(1, 2)
 
         # Standard Attention Operations
         q = q.view(B, T, self.n_head, self.head_dim)
@@ -105,9 +144,13 @@ class ModularMLP(nn.Module):
         d_ff = config['d_ff']
         self.use_conv = config.get('use_conv', True)
         self.k = config.get('mlp_k', 1)
+        self.progressive = config.get('progressive', False)
         
         if self.use_conv:
-            self.conv_gate = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
+            if self.progressive:
+                self.conv_gate = ProgressiveConv1d(d_model, max_k=21)
+            else:
+                self.conv_gate = nn.Conv1d(d_model, d_model, kernel_size=self.k, groups=d_model, bias=False)
             self.c_gate_proj = nn.Linear(d_model, d_ff, bias=False)
         else:
             self.w_gate = nn.Linear(d_model, d_ff, bias=False)
@@ -117,8 +160,11 @@ class ModularMLP(nn.Module):
 
     def forward(self, x):
         if self.use_conv:
-            pad = self.k - 1
-            c = self.conv_gate(F.pad(x.transpose(1, 2), (pad, 0))).transpose(1, 2)
+            if self.progressive:
+                c = self.conv_gate(x.transpose(1, 2)).transpose(1, 2)
+            else:
+                pad = self.k - 1
+                c = self.conv_gate(F.pad(x.transpose(1, 2), (pad, 0))).transpose(1, 2)
             gate = F.silu(self.c_gate_proj(c))
         else:
             gate = F.silu(self.w_gate(x))
@@ -222,35 +268,18 @@ class LearntIntentModel(nn.Module):
 
     def set_kernel_size(self, k):
         """
-        Dynamically update kernel sizes for progressive growth.
+        Dynamically update kernel sizes for progressive growth using masking.
+        Non-destructive to model structure/parameters.
         """
         for block in self.blocks:
-            if hasattr(block.attn, 'conv_q'):
-                device = block.attn.conv_q.weight.device
-                d_model = self.config['d_model']
-                pad = k - block.attn.k
-                
-                # Update Attention Convs
-                conv_names = ['conv_q', 'conv_k', 'conv_v']
-                if block.attn.use_intent is True: conv_names.append('conv_i')
-                
-                for name in conv_names:
-                    old_conv = getattr(block.attn, name)
-                    new_conv = nn.Conv1d(d_model, d_model, kernel_size=k, groups=d_model, bias=False).to(device)
-                    new_conv.weight.data.zero_()
-                    new_conv.weight.data[:, :, pad:] = old_conv.weight.data
-                    setattr(block.attn, name, new_conv)
-                block.attn.k = k
-                
-            if hasattr(block.mlp, 'conv_gate'):
-                device = block.mlp.conv_gate.weight.device
-                d_model = self.config['d_model']
-                d_ff = self.config['d_ff']
-                pad = k - block.mlp.k
-                
-                old_conv = block.mlp.conv_gate
-                new_conv = nn.Conv1d(d_model, d_model, kernel_size=k, groups=d_model, bias=False).to(device)
-                new_conv.weight.data.zero_()
-                new_conv.weight.data[:, :, pad:] = old_conv.weight.data
-                block.mlp.conv_gate = new_conv
-                block.mlp.k = k
+            # Update Attention Progressive Convs
+            if hasattr(block.attn, 'conv_q') and isinstance(block.attn.conv_q, ProgressiveConv1d):
+                block.attn.conv_q.set_k(k)
+                block.attn.conv_k.set_k(k)
+                block.attn.conv_v.set_k(k)
+                if hasattr(block.attn, 'conv_i'):
+                    block.attn.conv_i.set_k(k)
+            
+            # Update MLP Progressive Conv
+            if hasattr(block.mlp, 'conv_gate') and isinstance(block.mlp.conv_gate, ProgressiveConv1d):
+                block.mlp.conv_gate.set_k(k)
