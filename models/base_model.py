@@ -21,22 +21,22 @@ class ProgressiveConv1d(nn.Module):
     def __init__(self, d_model, max_k=21):
         super().__init__()
         self.max_k = max_k
-        self.current_k = 1
+        self.register_buffer('current_k', torch.tensor(1, dtype=torch.long))
         self.conv = nn.Conv1d(d_model, d_model, kernel_size=max_k, groups=d_model, bias=False)
         # Identity initialization (last weight is 1.0)
         nn.init.zeros_(self.conv.weight)
         self.conv.weight.data[:, :, -1] = 1.0
-        # No freezing needed: masking enforces zero gradient
 
     def set_k(self, new_k):
-        self.current_k = min(new_k, self.max_k)
+        self.current_k.fill_(min(new_k, self.max_k))
 
     def forward(self, x):
-        # Create a binary mask [out_channels, in_channels/groups, kernel_size]
-        mask = torch.zeros_like(self.conv.weight)
-        mask[:, :, -self.current_k:] = 1.0
+        # Create mask using torch.arange for better torch.compile compatibility
+        # weight shape: [out_channels, 1, kernel_size] (groups=d_model)
+        device = self.conv.weight.device
+        k_indices = torch.arange(self.max_k, device=device).view(1, 1, -1)
+        mask = (k_indices >= (self.max_k - self.current_k)).to(self.conv.weight.dtype)
         
-        # Apply mask to weight for fixed-size convolution
         effective_weight = self.conv.weight * mask
         
         # Apply causal padding for the maximum kernel size
@@ -108,7 +108,7 @@ class ModularAttention(nn.Module):
                 pad = self.k - 1
                 q = self.conv_q(F.pad(q.transpose(1, 2), (pad, 0))).transpose(1, 2)
                 k = self.conv_k(F.pad(k.transpose(1, 2), (pad, 0))).transpose(1, 2)
-                v = self.conv_v(F.pad(v_raw.transpose(1, 2), (pad, 0))).transpose(1, 2)
+                v = self.conv_v(F.pad(v.transpose(1, 2), (pad, 0))).transpose(1, 2)
                 if self.use_intent is True:
                     intent = self.conv_i(F.pad(intent.transpose(1, 2), (pad, 0))).transpose(1, 2)
 

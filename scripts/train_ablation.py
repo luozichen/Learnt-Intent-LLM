@@ -11,6 +11,8 @@ import wandb
 
 # Project Imports
 sys.path.append(os.getcwd())
+import torch._dynamo
+torch._dynamo.config.cache_size_limit = 64
 from models.base_model import LearntIntentModel
 from optimizer.muon import Muon
 from utils.data_utils import TurboSampler, get_participation_ratio
