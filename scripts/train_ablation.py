@@ -77,8 +77,10 @@ def main():
     os.makedirs(log_dir, exist_ok=True)
     log_file = os.path.join(log_dir, "training.log")
     
-    progressive_schedule = [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21]
-    growth_interval = 1000 # Grow every 1k steps
+    growth_schedule = {
+        15000: 3, 20000: 5, 23000: 7, 25000: 9, 26000: 11,
+        27000: 13, 28000: 15, 28500: 17, 29000: 19, 29500: 21
+    }
     current_k = config.get('conv_k', 1)
     
     # 5. Training Loop
@@ -87,9 +89,8 @@ def main():
     
     for step in pbar:
         # Progressive Kernel Growth (Model 6 only)
-        if config.get('progressive', False) and (step % growth_interval == 0):
-            stage_idx = min(step // growth_interval, len(progressive_schedule) - 1)
-            target_k = progressive_schedule[stage_idx]
+        if config.get('progressive', False) and step in growth_schedule:
+            target_k = growth_schedule[step]
             if target_k > current_k:
                 print(f"\n[Growth] Step {step}: Growing kernel size {current_k} -> {target_k}")
                 model.set_kernel_size(target_k)
