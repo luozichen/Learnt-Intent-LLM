@@ -90,6 +90,13 @@ def main():
     
     # 5. Training Loop
     model.train()
+    
+    # Gradient Accumulation Logic
+    # We target an effective batch size of 256
+    TARGET_BATCH_SIZE = 256
+    grad_accum_steps = max(1, TARGET_BATCH_SIZE // config['batch_size'])
+    print(f"Target Batch: {TARGET_BATCH_SIZE} | Physical Batch: {config['batch_size']} | Accum Steps: {grad_accum_steps}")
+    
     pbar = tqdm(range(args.steps), desc=f"Training {args.variant}")
     
     for step in pbar:
@@ -108,16 +115,21 @@ def main():
         for g in optimizer_muon.param_groups: g['lr'] = config['muon_lr'] * lr_mult
         for g in optimizer_adam.param_groups: g['lr'] = config['adam_lr'] * lr_mult
         
-        # Batch
-        x, y = sampler.get_batch('train')
-        
-        with torch.amp.autocast('cuda'):
-            logits, loss = model(x, y)
-            
         optimizer_muon.zero_grad()
         optimizer_adam.zero_grad()
         
-        scaler.scale(loss).backward()
+        # Gradient Accumulation Loop
+        accum_loss = 0.0
+        for micro_step in range(grad_accum_steps):
+            x, y = sampler.get_batch('train')
+            
+            with torch.amp.autocast('cuda'):
+                logits, loss = model(x, y)
+                loss = loss / grad_accum_steps # Scale loss
+                
+            scaler.scale(loss).backward()
+            accum_loss += loss.item() * grad_accum_steps # Track unscaled loss for logging
+            
         scaler.unscale_(optimizer_muon)
         scaler.unscale_(optimizer_adam)
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -126,7 +138,7 @@ def main():
         scaler.step(optimizer_adam)
         scaler.update()
         
-        pbar.set_postfix(loss=f"{loss.item():.4f}")
+        pbar.set_postfix(loss=f"{accum_loss:.4f}")
         
         # Periodic Eval & PR Logging
         if (step + 1) % 500 == 0:

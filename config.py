@@ -7,7 +7,7 @@ CONFIG_25M = {
     'd_ff': 1536,  # This will be dynamically adjusted per variant
     'vocab_size': 50257, # Standard GPT-2 tokenizer
     'block_size': 256,
-    'batch_size': 64,
+    'batch_size': 64,  # Auto-handled by gradient accumulation in train_ablation
     'muon_lr': 0.005,
     'adam_lr': 0.00015,
 }
@@ -31,7 +31,7 @@ CONFIG_25M_ISO = {
     'd_ff': 2048,
     'vocab_size': 50257,
     'block_size': 256,
-    'batch_size': 256,
+    'batch_size': 64, # Auto-handled by gradient accumulation
     'muon_lr': 0.005,
     'adam_lr': 0.00015,
 }
