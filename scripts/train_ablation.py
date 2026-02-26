@@ -16,10 +16,12 @@ torch._dynamo.config.cache_size_limit = 64
 from models.base_model import LearntIntentModel
 from optimizer.muon import Muon
 from utils.data_utils import TurboSampler, get_participation_ratio
-from config import CONFIG_25M, CONFIG_100M, MODEL_VARIANTS
+from config import CONFIG_25M, CONFIG_25M_ISO, CONFIG_100M, MODEL_VARIANTS
 
 def get_model(variant_name, scale='25M'):
-    config = CONFIG_25M if scale == '25M' else CONFIG_100M
+    if scale == '25M': config = CONFIG_25M
+    elif scale == '25M_ISO': config = CONFIG_25M_ISO
+    else: config = CONFIG_100M
     variant_cfg = MODEL_VARIANTS[variant_name]
     
     # Merge configs
@@ -31,7 +33,7 @@ def get_model(variant_name, scale='25M'):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--variant", type=str, required=True, choices=list(MODEL_VARIANTS.keys()))
-    parser.add_argument("--scale", type=str, default="25M", choices=["25M", "100M"])
+    parser.add_argument("--scale", type=str, default="25M", choices=["25M", "25M_ISO", "100M"])
     parser.add_argument("--data", type=str, required=True)
     parser.add_argument("--steps", type=int, default=30000)
     args = parser.parse_args()

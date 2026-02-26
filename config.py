@@ -24,6 +24,18 @@ CONFIG_100M = {
     'adam_lr': 0.0001,
 }
 
+CONFIG_25M_ISO = {
+    'd_model': 512,
+    'n_head': 8,
+    'n_layers': 6,
+    'd_ff': 2048,
+    'vocab_size': 50257,
+    'block_size': 256,
+    'batch_size': 256,
+    'muon_lr': 0.005,
+    'adam_lr': 0.00015,
+}
+
 # The 6 Ablation Variants
 MODEL_VARIANTS = {
     "1_baseline": {"use_intent": False, "use_conv": False, "progressive": False},
@@ -32,4 +44,10 @@ MODEL_VARIANTS = {
     "4_spatial_base": {"use_intent": False, "use_conv": True, "conv_k": 21, "mlp_k": 21, "progressive": False},
     "5_core_synergy": {"use_intent": True, "use_conv": True, "conv_k": 21, "mlp_k": 21, "progressive": False},
     "6_full_sota": {"use_intent": True, "use_conv": True, "conv_k": 1, "mlp_k": 1, "progressive": True},
+    
+    # Phase 13 ISO Ablations (25M Non-Embed, Pure Causal)
+    "iso_baseline": {"use_intent": False, "use_conv": False, "progressive": False},
+    "iso_intent": {"use_intent": True, "use_conv": False, "progressive": False},
+    "iso_conv": {"use_intent": False, "use_conv": True, "conv_k": 3, "mlp_k": 9, "progressive": False},
+    "iso_intent_conv": {"use_intent": True, "use_conv": True, "conv_k": 3, "mlp_k": 9, "progressive": False},
 }
