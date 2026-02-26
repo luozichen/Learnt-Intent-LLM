@@ -7,7 +7,7 @@ CONFIG_25M = {
     'd_ff': 1536,  # This will be dynamically adjusted per variant
     'vocab_size': 50257, # Standard GPT-2 tokenizer
     'block_size': 256,
-    'batch_size': 256,
+    'batch_size': 64,
     'muon_lr': 0.005,
     'adam_lr': 0.00015,
 }
